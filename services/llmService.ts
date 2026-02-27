@@ -1,11 +1,45 @@
 import { GoogleGenAI } from "@google/genai";
 import { Tweet } from "../types";
 
+// Helper to get API key
+const getApiKey = () => {
+  return typeof window !== 'undefined' ? (localStorage.getItem('gemini_api_key') || '') : '';
+};
+
 // Helper to get client with current key
 const getAiClient = () => {
-  const apiKey = typeof window !== 'undefined' ? (localStorage.getItem('gemini_api_key') || '') : '';
+  const apiKey = getApiKey();
   return new GoogleGenAI({ apiKey });
 };
+
+// Fallback function using fetch
+async function callGeminiFallback(prompt: string) {
+  const apiKey = getApiKey();
+  if (!apiKey) throw new Error("API Key not found");
+
+  // Using gemini-2.5-flash as a robust fallback
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      contents: [{
+        parts: [{ text: prompt }]
+      }]
+    })
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json();
+    throw new Error(errorData.error?.message || 'API Request Failed');
+  }
+
+  const data = await response.json();
+  return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+}
 
 export const DEFAULT_SUMMARY_PROMPT = `Analyze the following tweets from user @{{USERNAME}}.
     
@@ -56,8 +90,13 @@ export const getFinancialSummary = async (username: string, tweets: Tweet[], pro
     });
     return response.text || "Unable to generate summary.";
   } catch (error) {
-    console.error("LLM Service Error (Summary):", error);
-    throw new Error("Failed to generate summary.");
+    console.warn("LLM Service Library Error (Summary), retrying with fetch:", error);
+    try {
+      return await callGeminiFallback(prompt);
+    } catch (fallbackError) {
+      console.error("LLM Service Fallback Error (Summary):", fallbackError);
+      throw new Error("Failed to generate summary.");
+    }
   }
 };
 
@@ -101,7 +140,12 @@ export const getChatResponse = async (
     });
     return response.text || "I couldn't generate a response.";
   } catch (error) {
-    console.error("LLM Service Error (Chat):", error);
-    throw new Error("Failed to generate response.");
+    console.warn("LLM Service Library Error (Chat), retrying with fetch:", error);
+    try {
+      return await callGeminiFallback(prompt);
+    } catch (fallbackError) {
+      console.error("LLM Service Fallback Error (Chat):", fallbackError);
+      throw new Error("Failed to generate response.");
+    }
   }
 };
